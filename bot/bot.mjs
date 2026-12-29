@@ -66,15 +66,31 @@ function emaLast(xs, n) {
 }
 
 async function hourlyCloses(pair) {
-  const res = await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=60`, {
-    headers: { accept: 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`Kraken HTTP ${res.status}`);
-  const doc = await res.json();
-  const key = Object.keys(doc.result ?? {}).find((k) => k !== 'last');
-  if (!key) throw new Error(`Kraken: ${(doc.error ?? []).join(', ')}`);
-  return doc.result[key].map((r) => Number(r[4]));
+  // One retry with backoff: a transient Kraken failure must not skip a
+  // whole 15-minute tick for a symbol. A stale last candle (>2h old)
+  // means the feed is broken; trading on it would size orders off a
+  // price that no longer exists, so refuse instead.
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`https://api.kraken.com/0/public/OHLC?pair=${pair}&interval=60`, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`Kraken HTTP ${res.status}`);
+      const doc = await res.json();
+      const key = Object.keys(doc.result ?? {}).find((k) => k !== 'last');
+      if (!key) throw new Error(`Kraken: ${(doc.error ?? []).join(', ')}`);
+      const rows = doc.result[key];
+      const lastTs = Number(rows[rows.length - 1][0]) * 1000;
+      if (Date.now() - lastTs > 2 * 3_600_000) throw new Error(`Kraken stale candle ${new Date(lastTs).toISOString()}`);
+      return rows.map((r) => Number(r[4]));
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 5_000));
+    }
+  }
+  throw lastErr;
 }
 
 function loadState() {
