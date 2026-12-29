@@ -33,6 +33,7 @@ const SYMBOLS = [
 const FAST = 6, SLOW = 50, THRESH = 0.002;
 const PER_SYMBOL_FRAC = 0.05;          // 15% total exposure cap
 const MIN_TRADE_FRAC = 0.005;          // ignore deltas under 0.5% of equity
+const MIN_NOTIONAL_USD = 10;           // skip buys under $10 (see placeOrder)
 const FILL_FLOOR = 12;                 // gate is 10; keep margin
 const FILL_GUARD_HOURS = 60;           // start guarding this long before end
 
@@ -104,6 +105,14 @@ function saveState(s) {
 }
 
 async function placeOrder(state, req) {
+  // Second layer after MIN_TRADE_FRAC: that filter scales with equity, so
+  // if equity shrinks a buy can pass it yet still be tiny enough for
+  // predicted.gg to reject. Skip sub-$10 buys instead of wasting the order.
+  // Sells are qty-based exits and are never blocked by this guard.
+  if (req.side === 'buy' && req.notional != null && Number(req.notional) < MIN_NOTIONAL_USD) {
+    log(`skip buy ${req.symbol} notional $${Number(req.notional).toFixed(2)} < $${MIN_NOTIONAL_USD} minimum`);
+    return null;
+  }
   seq += 1;
   const clientOrderId = `mf1.${COMMIT8}.${seq}`;
   const accepted = await api('/v1/orders', {
