@@ -148,7 +148,10 @@ async function tick(state) {
     const target = diff > THRESH ? equity * PER_SYMBOL_FRAC : 0;
     const delta = target - qty * price;
     log(`${symbol} px=${price} emaDiff=${(diff * 100).toFixed(3)}% held=$${(qty * price).toFixed(0)} target=$${target.toFixed(0)}`);
-    if (Math.abs(delta) < equity * MIN_TRADE_FRAC) continue;
+    // Dust exit: a residual position under the min-trade filter (e.g. $300
+    // SOL vs 0.5% of $100k equity) would otherwise never sell when the
+    // target is zero. Exiting to flat is the strategy, so bypass the filter.
+    if (Math.abs(delta) < equity * MIN_TRADE_FRAC && !(target === 0 && qty > 0)) continue;
     try {
       if (delta > 0) {
         await placeOrder(state, { symbol, side: 'buy', type: 'market', notional: delta.toFixed(2) });
